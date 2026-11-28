@@ -19,8 +19,8 @@ if start.version != 4 or end.version != 4 or start > end:
     raise SystemExit("Invalid IPv4 range")
 
 total = int(end) - int(start) + 1
-if total > 2**20:  # safety cap: ~1M addresses per run
-    raise SystemExit(f"Range too large ({total} IPs), max is {2**20}")
+#if total > 2**20:  # safety cap: ~1M addresses per run
+    #raise SystemExit(f"Range too large ({total} IPs), max is {2**20}")
 
 # Range -> CIDRs -> pieces of at most /22 (1024 IPs)
 pieces = []
