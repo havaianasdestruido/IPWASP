@@ -1,0 +1,98 @@
+name: IPWASP scan
+
+on:
+  workflow_dispatch:
+    inputs:
+      start_ip:
+        description: "First IP of the range"
+        required: true
+        default: "1.1.1.1"
+      end_ip:
+        description: "Last IP of the range"
+        required: true
+        default: "1.2.3.4"
+      ports:
+        description: "Ports (masscan syntax, e.g. 22,80,443 or 1-1024)"
+        required: true
+        default: "21,22,23,25,53,80,110,143,443,445,993,995,3306,3389,5432,8080,8443"
+      rate:
+        description: "Packets/sec PER JOB (keep low)"
+        required: true
+        default: "1000"
+      max_shards:
+        description: "Parallel jobs (max 256)"
+        required: true
+        default: "256"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ipwasp-scan
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: plan
+        env:
+          START: ${{ inputs.start_ip }}
+          END: ${{ inputs.end_ip }}
+          MAX_SHARDS: ${{ inputs.max_shards }}
+        run: bash scripts/ipwasp.sh plan
+
+  scan:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install masscan
+        run: sudo apt-get update && sudo apt-get install -y masscan
+
+      - name: Scan shard ${{ matrix.id }}
+        env:
+          TARGETS: ${{ matrix.targets }}
+          PORTS: ${{ inputs.ports }}
+          RATE: ${{ inputs.rate }}
+          SHARD_ID: ${{ matrix.id }}
+        run: bash scripts/ipwasp.sh scan
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shard-${{ matrix.id }}
+          path: shard-${{ matrix.id }}.txt
+          if-no-files-found: ignore
+
+  publish:
+    needs: scan
+    if: always() && needs.scan.result != 'skipped'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: shard-*
+          path: shards
+          merge-multiple: true
+
+      - name: Merge into out/by_ip
+        run: bash scripts/ipwasp.sh merge
+
+      - name: Commit results
+        run: |
+          git config user.name "ipwasp-bot"
+          git config user.email "ipwasp-bot@users.noreply.github.com"
+          git add out/
+          git diff --cached --quiet || git commit -m "scan results $(date -u +%F)"
+          git push
